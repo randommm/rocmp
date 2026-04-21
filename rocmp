@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+rocm-smi --showpids "$@" | awk '
+function trim(s) {
+    sub(/^[[:space:]]+/, "", s)
+    sub(/[[:space:]]+$/, "", s)
+    return s
+}
+function human(x,   u,i) {
+    split("B KiB MiB GiB TiB PiB", u, " ")
+    i = 1
+    while (x >= 1024 && i < 6) { x /= 1024; i++ }
+    return (i == 1) ? sprintf("%d %s", x, u[i]) : sprintf("%.1f %s", x, u[i])
+}
+
+# Remove only leading empty lines.
+!started && $0 ~ /^[[:space:]]*$/ { next }
+{ started = 1 }
+
+# Keep non-process lines untouched.
+/^=+/ || /^KFD process information:/ || /^ROCm System Management Interface/ || /^KFD Processes/ || /^End of ROCm SMI Log/ {
+    print
+    next
+}
+
+# Rewrite header with fixed widths.
+/^PID[[:space:]]/ {
+    printf "%-8s %-14s %-6s %-12s %-10s %-12s\n", \
+           "PID", "PROCESS NAME", "GPU(s)", "VRAM USED", "SDMA USED", "CU OCCUPANCY"
+    next
+}
+
+# Rewrite process rows:
+# PID  PROCESS NAME  GPU(s)  VRAM USED  SDMA USED  CU OCCUPANCY
+/^[[:space:]]*[0-9]+[[:space:]]+/ {
+    line = $0
+    gsub(/\t/, " ", line)
+    n = split(line, a, /[[:space:]]+/)
+
+    pid  = a[1]
+    proc = a[2]
+    gpu  = a[3]
+    vram = a[4]
+    sdma = a[5]
+    cu   = a[6]
+
+    printf "%-8s %-14s %-6s %-12s %-10s %-12s\n", \
+           pid, proc, gpu, human(vram), sdma, cu
+    next
+}
+
+{ print }
+'
